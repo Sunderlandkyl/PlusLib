@@ -46,6 +46,8 @@ public:
   static const char* KEY_CHANGE_SCAN_DIRECTION;
   static const char* KEY_ROTATE_IMAGE;
   static const char* KEY_THI_MODE;
+  static const char* KEY_SCAN_TYPE;
+  static const char* KEY_VIEW_ANGLE;
 
   static vtkPlusTelemedVideoSource* New();
   vtkTypeMacro(vtkPlusTelemedVideoSource, vtkPlusUsDevice);
@@ -155,6 +157,14 @@ public:
   PlusStatus SetRotateImage(int aDegrees);
   PlusStatus GetRotateImage(int& aDegrees);
 
+  /*! B-mode scan type, a value of the Telemed SCAN_TYPE enumeration (SCAN_TYPE_NORMAL, SCAN_TYPE_VIRTUALCONVEX = EchoWave "WideView", SCAN_TYPE_COMPOUND, ...) */
+  PlusStatus SetScanType(int aScanType);
+  PlusStatus GetScanType(int& aScanType);
+
+  /*! WideView (trapezoid) view angle, in Telemed SDK units (EchoWave shows degrees) */
+  PlusStatus SetViewAngle(int aViewAngle);
+  PlusStatus GetViewAngle(int& aViewAngle);
+
   /*! Accept the device-specific speckle reduction keys in addition to the standard US parameter keys */
   virtual bool IsKnownKey(const std::string& queryKey) const;
 
@@ -212,6 +222,8 @@ protected:
   int Negative;
   int ChangeScanDirection;
   int RotateImage;
+  int ScanType;
+  int ViewAngle;
 
 private:
   vtkImageImport* importer;

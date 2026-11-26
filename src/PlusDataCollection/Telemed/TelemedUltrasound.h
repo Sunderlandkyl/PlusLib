@@ -103,6 +103,17 @@ public:
   PlusStatus SetRotateImage(int degrees);
   PlusStatus GetRotateImage(int& degrees);
 
+  /*! B-mode scan type, a value of the Telemed SCAN_TYPE enumeration: SCAN_TYPE_NORMAL (standard),
+      SCAN_TYPE_VIRTUALCONVEX (EchoWave "WideView", trapezoid), SCAN_TYPE_COMPOUND, ...
+      Values accepted by the connected probe are logged at connect. */
+  PlusStatus SetScanType(int scanType);
+  PlusStatus GetScanType(int& scanType);
+
+  /*! WideView (trapezoid) view angle, in the units used by the Telemed SDK (EchoWave shows degrees).
+      Values accepted by the connected probe are logged at connect and after every scan type change. */
+  PlusStatus SetViewAngle(int viewAngle);
+  PlusStatus GetViewAngle(int& viewAngle);
+
 protected:
   std::vector<unsigned char> m_FrameBuffer;
   FrameSizeType m_FrameSize;
@@ -128,6 +139,8 @@ private:
   IUsgImageOrientation* m_b_image_orientation_ctrl;
   IUsgPalette* m_b_palette_ctrl;
   IUsgTgc* m_b_tgc_ctrl;
+  IUsgScanType* m_b_scan_type_ctrl;
+  IUsgViewAngle* m_b_view_angle_ctrl;
 
   // Palette calculator is a standalone helper COM object (not bound to the data view/scan mode,
   // unlike the controls above) used to compute grayscale palette values (gamma/brightness/contrast/
@@ -142,6 +155,14 @@ private:
   DWORD m_usg_control_change_cpnt_cookie;
 
   void CreateUsgControl(IUsgDataView* data_view, const IID& type_id, ULONG scan_mode, ULONG stream_id, void** ctrl);
+
+  /*! (Re)create the view angle control. The SDK may only offer it in some scan types (e.g. WideView),
+      so it is looked up again after a scan type change and on first use. */
+  bool EnsureViewAngleControl();
+  /*! Log the current value and the list of values accepted by the device for the scan type control */
+  void LogScanTypeValues();
+  /*! Log the current value and the list of values accepted by the device for the view angle control */
+  void LogViewAngleValues();
   void ReleaseUsgControls(bool release_usgfw2);
 
   long GetDepth();

@@ -49,6 +49,8 @@ TelemedUltrasound::TelemedUltrasound()
   m_b_image_orientation_ctrl = NULL;
   m_b_palette_ctrl = NULL;
   m_b_tgc_ctrl = NULL;
+  m_b_scan_type_ctrl = NULL;
+  m_b_view_angle_ctrl = NULL;
   m_palette_calculator = NULL;
   m_negative = false;
   m_usg_control_change_cpnt = NULL;
@@ -642,6 +644,24 @@ void TelemedUltrasound::CreateUsgControls(int probeId /* = 0 */)
       m_b_rejection_ctrl = NULL;
     }
 
+    // create B mode scan type control (standard / WideView (virtual convex) / compound)
+    tmp_obj = NULL;
+    CreateUsgControl(m_data_view, IID_IUsgScanType, SCAN_MODE_B, 0, (void**)&tmp_obj);
+    if (tmp_obj != NULL)
+    {
+      m_b_scan_type_ctrl = (IUsgScanType*)tmp_obj;
+    }
+    else
+    {
+      m_b_scan_type_ctrl = NULL;
+      LOG_INFO("Telemed: scan type control (IUsgScanType) is not available for this probe/beamformer");
+    }
+    LogScanTypeValues();
+
+    // create B mode view angle control (WideView trapezoid angle)
+    EnsureViewAngleControl();
+    LogViewAngleValues();
+
     // create B mode image orientation control
     tmp_obj = NULL;
     CreateUsgControl(m_data_view, IID_IUsgImageOrientation, SCAN_MODE_B, 0, (void**)&tmp_obj);
@@ -1087,6 +1107,8 @@ void TelemedUltrasound::ReleaseUsgControls(bool release_usgfw2)
   SAFE_RELEASE(m_b_palette_ctrl);
   SAFE_RELEASE(m_palette_calculator);
   SAFE_RELEASE(m_b_tgc_ctrl);
+  SAFE_RELEASE(m_b_scan_type_ctrl);
+  SAFE_RELEASE(m_b_view_angle_ctrl);
   SAFE_RELEASE(m_mixer_control);
   SAFE_RELEASE(m_data_view);
   SAFE_RELEASE(m_probe);
@@ -2068,6 +2090,211 @@ PlusStatus TelemedUltrasound::GetRejection(int& rejection)
     return PLUS_FAIL;
   }
   rejection = currentRejection;
+  return PLUS_SUCCESS;
+}
+
+//----------------------------------------------------------------------------
+namespace
+{
+// Convert one item of an IUsgValues collection to a long, whatever integer VARIANT type the SDK uses
+bool TelemedValueItemToLong(VARIANT& item, LONG& value)
+{
+  VARIANT converted;
+  VariantInit(&converted);
+  if (SUCCEEDED(VariantChangeType(&converted, &item, 0, VT_I4)))
+  {
+    value = converted.lVal;
+    VariantClear(&converted);
+    return true;
+  }
+  return false;
+}
+
+// List the values of an IUsgValues collection as text, e.g. "1, 2, 3"
+std::string TelemedValuesToString(IUsgValues* usg_values, std::vector<LONG>* valuesOut = NULL)
+{
+  std::ostringstream str;
+  if (usg_values == NULL)
+  {
+    return "(not available)";
+  }
+  LONG count = 0;
+  usg_values->get_Count(&count);
+  for (LONG i = 0; i < count; i++)
+  {
+    VARIANT item;
+    VariantInit(&item);
+    usg_values->Item(i, &item);
+    LONG value = 0;
+    if (i > 0)
+    {
+      str << ", ";
+    }
+    if (TelemedValueItemToLong(item, value))
+    {
+      str << value;
+      if (valuesOut != NULL)
+      {
+        valuesOut->push_back(value);
+      }
+    }
+    else
+    {
+      str << "(VARIANT type " << item.vt << ")";
+    }
+    VariantClear(&item);
+  }
+  if (count == 0)
+  {
+    str << "(empty list)";
+  }
+  return str.str();
+}
+}
+
+//----------------------------------------------------------------------------
+bool TelemedUltrasound::EnsureViewAngleControl()
+{
+  if (m_b_view_angle_ctrl != NULL)
+  {
+    return true;
+  }
+  IUnknown* tmp_obj = NULL;
+  CreateUsgControl(m_data_view, IID_IUsgViewAngle, SCAN_MODE_B, 0, (void**)&tmp_obj);
+  if (tmp_obj == NULL)
+  {
+    return false;
+  }
+  m_b_view_angle_ctrl = (IUsgViewAngle*)tmp_obj;
+  return true;
+}
+
+//----------------------------------------------------------------------------
+void TelemedUltrasound::LogScanTypeValues()
+{
+  if (m_b_scan_type_ctrl == NULL)
+  {
+    return;
+  }
+  LONG current = -1;
+  m_b_scan_type_ctrl->get_Current(&current);
+  IUsgValues* usg_values = NULL;
+  m_b_scan_type_ctrl->get_Values(&usg_values);
+  LOG_INFO("Telemed: ScanType current=" << current << ", accepted values: " << TelemedValuesToString(usg_values)
+           << " (1=SCAN_TYPE_NORMAL, 2=SCAN_TYPE_VIRTUALCONVEX, 3=SCAN_TYPE_COMPOUND, 4=SCAN_TYPE_COMPOUND_SLOPLEFT, 5=SCAN_TYPE_COMPOUND_SLOPRIGHT)");
+  SAFE_RELEASE(usg_values);
+}
+
+//----------------------------------------------------------------------------
+void TelemedUltrasound::LogViewAngleValues()
+{
+  if (!EnsureViewAngleControl())
+  {
+    LOG_INFO("Telemed: view angle control (IUsgViewAngle) is not available in the current scan type");
+    return;
+  }
+  LONG current = -1;
+  m_b_view_angle_ctrl->get_Current(&current);
+  IUsgValues* usg_values = NULL;
+  m_b_view_angle_ctrl->get_Values(&usg_values);
+  LOG_INFO("Telemed: ViewAngle current=" << current << ", accepted values: " << TelemedValuesToString(usg_values));
+  SAFE_RELEASE(usg_values);
+}
+
+//----------------------------------------------------------------------------
+PlusStatus TelemedUltrasound::SetScanType(int scanType)
+{
+  if (m_b_scan_type_ctrl == NULL)
+  {
+    LOG_ERROR("TelemedUltrasound::SetScanType failed: scan type control is not available (not connected, or not supported by this probe/beamformer)");
+    return PLUS_FAIL;
+  }
+
+  // Check the requested value against the list the device accepts, so the log says what is possible
+  IUsgValues* usg_values = NULL;
+  m_b_scan_type_ctrl->get_Values(&usg_values);
+  std::vector<LONG> accepted;
+  std::string acceptedStr = TelemedValuesToString(usg_values, &accepted);
+  SAFE_RELEASE(usg_values);
+  if (!accepted.empty() && std::find(accepted.begin(), accepted.end(), (LONG)scanType) == accepted.end())
+  {
+    LOG_ERROR("TelemedUltrasound::SetScanType failed: ScanType=" << scanType << " is not accepted by the device. Accepted values: " << acceptedStr);
+    return PLUS_FAIL;
+  }
+
+  if (m_b_scan_type_ctrl->put_Current(scanType) != S_OK)
+  {
+    LOG_ERROR("TelemedUltrasound::SetScanType failed: unable to set value on device");
+    return PLUS_FAIL;
+  }
+
+  // The view angle control (and its accepted values) may depend on the scan type: look it up again
+  SAFE_RELEASE(m_b_view_angle_ctrl);
+  LogViewAngleValues();
+  return PLUS_SUCCESS;
+}
+
+//----------------------------------------------------------------------------
+PlusStatus TelemedUltrasound::GetScanType(int& scanType)
+{
+  if (m_b_scan_type_ctrl == NULL)
+  {
+    LOG_DEBUG("TelemedUltrasound::GetScanType: scan type control is not available");
+    return PLUS_FAIL;
+  }
+  LONG currentScanType = 0;
+  if (m_b_scan_type_ctrl->get_Current(&currentScanType) != S_OK)
+  {
+    LOG_ERROR("TelemedUltrasound::GetScanType failed: unable to query value from device");
+    return PLUS_FAIL;
+  }
+  scanType = currentScanType;
+  return PLUS_SUCCESS;
+}
+
+//----------------------------------------------------------------------------
+PlusStatus TelemedUltrasound::SetViewAngle(int viewAngle)
+{
+  if (!EnsureViewAngleControl())
+  {
+    LOG_ERROR("TelemedUltrasound::SetViewAngle failed: view angle control is not available (set ScanType to SCAN_TYPE_VIRTUALCONVEX first?)");
+    return PLUS_FAIL;
+  }
+
+  IUsgValues* usg_values = NULL;
+  m_b_view_angle_ctrl->get_Values(&usg_values);
+  std::vector<LONG> accepted;
+  std::string acceptedStr = TelemedValuesToString(usg_values, &accepted);
+  SAFE_RELEASE(usg_values);
+  if (!accepted.empty() && std::find(accepted.begin(), accepted.end(), (LONG)viewAngle) == accepted.end())
+  {
+    LOG_ERROR("TelemedUltrasound::SetViewAngle failed: ViewAngle=" << viewAngle << " is not accepted by the device. Accepted values: " << acceptedStr);
+    return PLUS_FAIL;
+  }
+
+  if (m_b_view_angle_ctrl->put_Current(viewAngle) != S_OK)
+  {
+    LOG_ERROR("TelemedUltrasound::SetViewAngle failed: unable to set value on device");
+    return PLUS_FAIL;
+  }
+  return PLUS_SUCCESS;
+}
+
+//----------------------------------------------------------------------------
+PlusStatus TelemedUltrasound::GetViewAngle(int& viewAngle)
+{
+  if (!EnsureViewAngleControl())
+  {
+    LOG_ERROR("TelemedUltrasound::GetViewAngle failed: view angle control is not available");
+    return PLUS_FAIL;
+  }
+  LONG currentViewAngle = 0;
+  if (m_b_view_angle_ctrl->get_Current(&currentViewAngle) != S_OK)
+  {
+    LOG_ERROR("TelemedUltrasound::GetViewAngle failed: unable to query value from device");
+    return PLUS_FAIL;
+  }
+  viewAngle = currentViewAngle;
   return PLUS_SUCCESS;
 }
 

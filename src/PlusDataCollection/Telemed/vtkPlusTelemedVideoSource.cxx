@@ -42,6 +42,8 @@ const char* vtkPlusTelemedVideoSource::KEY_NEGATIVE = "Negative";
 const char* vtkPlusTelemedVideoSource::KEY_CHANGE_SCAN_DIRECTION = "ChangeScanDirection";
 const char* vtkPlusTelemedVideoSource::KEY_ROTATE_IMAGE = "RotateImage";
 const char* vtkPlusTelemedVideoSource::KEY_THI_MODE = "ThiMode";
+const char* vtkPlusTelemedVideoSource::KEY_SCAN_TYPE = "ScanType";
+const char* vtkPlusTelemedVideoSource::KEY_VIEW_ANGLE = "ViewAngle";
 
 namespace
 {
@@ -195,6 +197,67 @@ bool ImageEnhancementMethodFromXmlString(const std::string& text, int& outMethod
 }
 
 //----------------------------------------------------------------------------
+bool ScanTypeToEnumString(int scanType, std::string& outEnumName)
+{
+  switch (scanType)
+  {
+    case SCAN_TYPE_NORMAL:
+      outEnumName = "SCAN_TYPE_NORMAL";
+      return true;
+    case SCAN_TYPE_VIRTUALCONVEX:
+      outEnumName = "SCAN_TYPE_VIRTUALCONVEX";
+      return true;
+    case SCAN_TYPE_COMPOUND:
+      outEnumName = "SCAN_TYPE_COMPOUND";
+      return true;
+    case SCAN_TYPE_COMPOUND_SLOPLEFT:
+      outEnumName = "SCAN_TYPE_COMPOUND_SLOPLEFT";
+      return true;
+    case SCAN_TYPE_COMPOUND_SLOPRIGHT:
+      outEnumName = "SCAN_TYPE_COMPOUND_SLOPRIGHT";
+      return true;
+    default:
+      return false;
+  }
+}
+
+//----------------------------------------------------------------------------
+bool ScanTypeFromString(const std::string& text, int& outScanType)
+{
+  if (TryParseInteger(text, outScanType))
+  {
+    return true;
+  }
+  // SDK enum tokens, plus the names EchoWave shows in its B mode menu
+  if (igsioCommon::IsEqualInsensitive(text, "SCAN_TYPE_NORMAL") || igsioCommon::IsEqualInsensitive(text, "STANDARD"))
+  {
+    outScanType = SCAN_TYPE_NORMAL;
+    return true;
+  }
+  if (igsioCommon::IsEqualInsensitive(text, "SCAN_TYPE_VIRTUALCONVEX") || igsioCommon::IsEqualInsensitive(text, "WIDEVIEW"))
+  {
+    outScanType = SCAN_TYPE_VIRTUALCONVEX;
+    return true;
+  }
+  if (igsioCommon::IsEqualInsensitive(text, "SCAN_TYPE_COMPOUND") || igsioCommon::IsEqualInsensitive(text, "COMPOUND"))
+  {
+    outScanType = SCAN_TYPE_COMPOUND;
+    return true;
+  }
+  if (igsioCommon::IsEqualInsensitive(text, "SCAN_TYPE_COMPOUND_SLOPLEFT"))
+  {
+    outScanType = SCAN_TYPE_COMPOUND_SLOPLEFT;
+    return true;
+  }
+  if (igsioCommon::IsEqualInsensitive(text, "SCAN_TYPE_COMPOUND_SLOPRIGHT"))
+  {
+    outScanType = SCAN_TYPE_COMPOUND_SLOPRIGHT;
+    return true;
+  }
+  return false;
+}
+
+//----------------------------------------------------------------------------
 bool ThiModeToEnumString(int mode, std::string& outEnumName)
 {
   switch (mode)
@@ -321,6 +384,8 @@ vtkPlusTelemedVideoSource::vtkPlusTelemedVideoSource()
   , Negative(-1)
   , ChangeScanDirection(-1)
   , RotateImage(-1)
+  , ScanType(-1)
+  , ViewAngle(-1)
   , ConnectedToDevice(false)
 {
   this->FrameSize[0] = 512;
@@ -350,6 +415,8 @@ vtkPlusTelemedVideoSource::vtkPlusTelemedVideoSource()
   this->ImagingParameters->DeclareParameter(KEY_CHANGE_SCAN_DIRECTION);
   this->ImagingParameters->DeclareParameter(KEY_ROTATE_IMAGE);
   this->ImagingParameters->DeclareParameter(KEY_THI_MODE);
+  this->ImagingParameters->DeclareParameter(KEY_SCAN_TYPE);
+  this->ImagingParameters->DeclareParameter(KEY_VIEW_ANGLE);
 }
 
 //----------------------------------------------------------------------------
@@ -567,6 +634,18 @@ PlusStatus vtkPlusTelemedVideoSource::ReadConfiguration(vtkXMLDataElement* rootC
     LOG_ERROR("Unable to parse ThiMode='" << intAttr << "'. Use THI_MODE1, THI_MODE2, THI_MODE2_ITHI, FUNDAMENTAL, or an integer value.");
   }
 
+  XML_READ_STRING_ATTRIBUTE_NONMEMBER_OPTIONAL(ScanType, intAttr, deviceConfig);
+  if (!intAttr.empty() && !ScanTypeFromString(intAttr, this->ScanType))
+  {
+    LOG_ERROR("Unable to parse ScanType='" << intAttr << "'. Use SCAN_TYPE_NORMAL (STANDARD), SCAN_TYPE_VIRTUALCONVEX (WIDEVIEW), SCAN_TYPE_COMPOUND (COMPOUND), or an integer value.");
+  }
+
+  XML_READ_STRING_ATTRIBUTE_NONMEMBER_OPTIONAL(ViewAngle, intAttr, deviceConfig);
+  if (!intAttr.empty() && !TryParseInteger(intAttr, this->ViewAngle))
+  {
+    LOG_ERROR("Unable to parse ViewAngle='" << intAttr << "'. Use an integer value.");
+  }
+
   return PLUS_SUCCESS;
 }
 
@@ -630,6 +709,16 @@ PlusStatus vtkPlusTelemedVideoSource::WriteConfiguration(vtkXMLDataElement* root
   {
     deviceConfig->SetIntAttribute("ThiMode", this->ThiMode);
   }
+  std::string scanTypeAsEnum;
+  if (ScanTypeToEnumString(this->ScanType, scanTypeAsEnum))
+  {
+    deviceConfig->SetAttribute("ScanType", scanTypeAsEnum.c_str());
+  }
+  else
+  {
+    deviceConfig->SetIntAttribute("ScanType", this->ScanType);
+  }
+  deviceConfig->SetIntAttribute("ViewAngle", this->ViewAngle);
   return PLUS_SUCCESS;
 }
 
@@ -763,6 +852,22 @@ PlusStatus vtkPlusTelemedVideoSource::InternalConnect()
     {
       this->ImagingParameters->SetValue<int>(KEY_THI_MODE, this->ThiMode);
     }
+  }
+  if (this->ScanType >= 0)
+  {
+    std::string scanTypeAsEnum;
+    if (ScanTypeToEnumString(this->ScanType, scanTypeAsEnum))
+    {
+      this->ImagingParameters->SetValue<std::string>(KEY_SCAN_TYPE, scanTypeAsEnum);
+    }
+    else
+    {
+      this->ImagingParameters->SetValue<int>(KEY_SCAN_TYPE, this->ScanType);
+    }
+  }
+  if (this->ViewAngle >= 0)
+  {
+    this->ImagingParameters->SetValue<int>(KEY_VIEW_ANGLE, this->ViewAngle);
   }
 
   // For the parameters not set from the config file or in the imaging parameters, we should try to read them from the current device settings
@@ -952,6 +1057,24 @@ PlusStatus vtkPlusTelemedVideoSource::InternalConnect()
       {
         this->ImagingParameters->SetValue<int>(KEY_THI_MODE, value);
       }
+    }
+  }
+  if (!this->ImagingParameters->IsSet(KEY_SCAN_TYPE))
+  {
+    int value = 0;
+    // Quietly skip if the probe has no scan type control
+    if (this->Device->GetScanType(value) == PLUS_SUCCESS)
+    {
+      std::string scanTypeAsEnum;
+      if (ScanTypeToEnumString(value, scanTypeAsEnum))
+      {
+        this->ImagingParameters->SetValue<std::string>(KEY_SCAN_TYPE, scanTypeAsEnum);
+      }
+      else
+      {
+        this->ImagingParameters->SetValue<int>(KEY_SCAN_TYPE, value);
+      }
+      this->ImagingParameters->SetPending(KEY_SCAN_TYPE, false);
     }
   }
 
@@ -1356,6 +1479,10 @@ IMAGING_PARAMETER_SET_INT(RotateImage);
 IMAGING_PARAMETER_GET_INT(RotateImage);
 IMAGING_PARAMETER_SET_INT(ThiMode);
 IMAGING_PARAMETER_GET_INT(ThiMode);
+IMAGING_PARAMETER_SET_INT(ScanType);
+IMAGING_PARAMETER_GET_INT(ScanType);
+IMAGING_PARAMETER_SET_INT(ViewAngle);
+IMAGING_PARAMETER_GET_INT(ViewAngle);
 
 //----------------------------------------------------------------------------
 PlusStatus vtkPlusTelemedVideoSource::SetChangeScanDirection(bool aEnabled)
@@ -1413,7 +1540,9 @@ bool vtkPlusTelemedVideoSource::IsKnownKey(const std::string& queryKey) const
       igsioCommon::IsEqualInsensitive(queryKey, KEY_NEGATIVE) ||
       igsioCommon::IsEqualInsensitive(queryKey, KEY_CHANGE_SCAN_DIRECTION) ||
       igsioCommon::IsEqualInsensitive(queryKey, KEY_ROTATE_IMAGE) ||
-      igsioCommon::IsEqualInsensitive(queryKey, KEY_THI_MODE))
+      igsioCommon::IsEqualInsensitive(queryKey, KEY_THI_MODE) ||
+      igsioCommon::IsEqualInsensitive(queryKey, KEY_SCAN_TYPE) ||
+      igsioCommon::IsEqualInsensitive(queryKey, KEY_VIEW_ANGLE))
   {
     return true;
   }
@@ -1457,6 +1586,67 @@ PlusStatus vtkPlusTelemedVideoSource::SetFrameSize(const FrameSizeType& frameSiz
 PlusStatus vtkPlusTelemedVideoSource::InternalApplyImagingParameterChange()
 {
   PlusStatus status = PLUS_SUCCESS;
+
+  // SCAN TYPE (standard / WideView / compound). Applied first: it changes the scan geometry and
+  // which other controls (e.g. the view angle) are available.
+  if (this->ImagingParameters->IsSet(KEY_SCAN_TYPE)
+    && this->ImagingParameters->IsPending(KEY_SCAN_TYPE))
+  {
+    std::string valueStr;
+    if (this->ImagingParameters->GetValue<std::string>(KEY_SCAN_TYPE, valueStr) != PLUS_SUCCESS)
+    {
+      LOG_ERROR("Failed to read scan type imaging parameter value");
+      status = PLUS_FAIL;
+    }
+    else
+    {
+      int value = 0;
+      if (!ScanTypeFromString(valueStr, value))
+      {
+        LOG_ERROR("Failed to parse ScanType='" << valueStr << "'. Use SCAN_TYPE_NORMAL (STANDARD), SCAN_TYPE_VIRTUALCONVEX (WIDEVIEW), SCAN_TYPE_COMPOUND (COMPOUND), or an integer value.");
+        status = PLUS_FAIL;
+      }
+      else if (this->SetScanType(value) == PLUS_SUCCESS)
+      {
+        this->ImagingParameters->SetPending(KEY_SCAN_TYPE, false);
+      }
+      else
+      {
+        LOG_ERROR("Failed to set scan type imaging parameter");
+        status = PLUS_FAIL;
+      }
+    }
+  }
+
+  // VIEW ANGLE (WideView trapezoid angle). Applied right after the scan type.
+  if (this->ImagingParameters->IsSet(KEY_VIEW_ANGLE)
+    && this->ImagingParameters->IsPending(KEY_VIEW_ANGLE))
+  {
+    std::string valueStr;
+    if (this->ImagingParameters->GetValue<std::string>(KEY_VIEW_ANGLE, valueStr) != PLUS_SUCCESS)
+    {
+      LOG_ERROR("Failed to read view angle imaging parameter value");
+      status = PLUS_FAIL;
+    }
+    else
+    {
+      int value = 0;
+      if (!TryParseInteger(valueStr, value))
+      {
+        LOG_ERROR("Failed to parse ViewAngle='" << valueStr << "'. Use an integer value.");
+        status = PLUS_FAIL;
+      }
+      else if (this->SetViewAngle(value) == PLUS_SUCCESS)
+      {
+        this->ImagingParameters->SetPending(KEY_VIEW_ANGLE, false);
+      }
+      else
+      {
+        LOG_ERROR("Failed to set view angle imaging parameter");
+        status = PLUS_FAIL;
+      }
+    }
+  }
 
   // FREQUENCY
   if (this->ImagingParameters->IsSet(vtkPlusUsImagingParameters::KEY_FREQUENCY)

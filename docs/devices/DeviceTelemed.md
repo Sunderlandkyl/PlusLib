@@ -70,6 +70,18 @@
 - **Negative**: Enable (`TRUE`/`FALSE` or `1`/`0`) negative palette display. If not specified then the current value is kept.
 - **ChangeScanDirection**: Enable (`TRUE`/`FALSE` or `1`/`0`) scan-direction change (mirror). If not specified then the current value is kept.
 - **RotateImage**: Image rotation (`0`, `90`, `180`, `270`; enum values `0..3` are also accepted). If not specified (or value is <0) then the current value is kept.
+- **ScanType**: B-mode scan type, specified as either a value of the Telemed `SCAN_TYPE` enumeration or a human-readable token. If not specified (or value is <0) then the current value is kept. Applied before the other imaging parameters, because it changes the scan geometry. The values the connected probe accepts are written to the log at connect (`Telemed: ScanType current=..., accepted values: ...`).
+
+  | Enum token                     | Alias      | Numeric value | Meaning                                                                 |
+  |--------------------------------|------------|---------------|-------------------------------------------------------------------------|
+  | `SCAN_TYPE_NORMAL`             | `STANDARD` | 1             | Standard B-mode scan (EchoWave "B Standard mode")                       |
+  | `SCAN_TYPE_VIRTUALCONVEX`      | `WIDEVIEW` | 2             | Widened sector beyond the probe footprint (EchoWave "B WideView mode", trapezoid on linear probes) |
+  | `SCAN_TYPE_COMPOUND`           | `COMPOUND` | 3             | Spatial compounding (EchoWave "B Compound mode")                        |
+  | `SCAN_TYPE_COMPOUND_SLOPLEFT`  |            | 4             | Compound, steered left                                                  |
+  | `SCAN_TYPE_COMPOUND_SLOPRIGHT` |            | 5             | Compound, steered right                                                 |
+
+  WideView makes the image wider: increase the first component of `FrameSize` so the sides of the fan are not clipped, and keep the second component unchanged to keep the pixel spacing (and the probe calibration scale). Availability depends on the beamformer/probe combination.
+- **ViewAngle**: WideView view angle (the "Angle" control EchoWave shows in WideView mode), as an integer in the units of the Telemed SDK. If not specified (or value is <0) then the current value is kept. Applied right after `ScanType`. The accepted values are written to the log at connect and after every scan type change (`Telemed: ViewAngle current=..., accepted values: ...`); if the control is not offered in the current scan type, set `ScanType` to `SCAN_TYPE_VIRTUALCONVEX` first.
 
 All Telemed-specific parameters above can also be changed/retrieved at runtime by `SetUsParameter` and `GetUsParameter` OpenIGTLink commands using the same parameter names.
 - **DataSources**: Exactly one `DataSource` child element is required (Required)
